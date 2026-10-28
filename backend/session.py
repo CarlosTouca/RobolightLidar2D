@@ -50,7 +50,6 @@ class Session:
         self._info: DeviceInfo | None = None
         self._health: Health | None = None
         self._error = ""
-        self.scan_count = 0
         self.last_points = 0
 
     # --- consulta ----------------------------------------------------------------
@@ -90,7 +89,7 @@ class Session:
                     raise SourceError(f"falha ao abrir {port}: {e}") from e
                 raise
             self._source, self._port, self._error = source, port, ""
-            self.scan_count = self.last_points = 0
+            self.last_points = 0
             self._state = "connected"
 
     def start_scan(self) -> None:
@@ -133,6 +132,12 @@ class Session:
         with self._lock:
             source, thread = self._source, self._thread
             self._source = self._thread = None      # a thread antiga deixa de publicar (ver _read_loop)
+            # tudo zerado no mesmo bloco: start_scan nunca vê "connected" com fonte None, e um
+            # connect() feito durante o join abaixo não tem seus dados apagados depois
+            self._state = "disconnected"
+            self._info = self._health = None
+            self._port = ""
+            self.last_points = 0
             if source is not None:
                 try:
                     source.close()                  # fechar a porta também destrava leituras presas
@@ -142,11 +147,6 @@ class Session:
             thread.join(timeout=1.0)
             if thread.is_alive():
                 log.warning("thread de leitura não terminou após fechar a fonte (abandonada; é daemon)")
-        with self._lock:
-            self._info = self._health = None
-            self._port = ""
-            self._state = "disconnected"
-            self.last_points = 0
         self._hub.clear()
 
     # --- interno ---------------------------------------------------------------------
@@ -176,7 +176,6 @@ class Session:
                 frame = scan_to_frame(scan)
                 self._hub.publish(frame)
                 self.last_points = len(frame.x)
-                self.scan_count += 1
         except (SourceError, OSError) as e:
             error = str(e) or type(e).__name__
         except Exception as e:                        # bug inesperado: não deixar a thread morrer calada

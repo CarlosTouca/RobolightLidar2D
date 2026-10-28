@@ -189,6 +189,32 @@ def test_stuck_reader_is_reported_blocks_restart_and_never_publishes_after_disco
     assert hub.seq == 1 and hub._latest is None           # ... mas nada vaza para os clientes
 
 
+def test_commands_during_slow_disconnect_get_clear_errors_and_keep_new_connection():
+    """Enquanto disconnect() espera uma leitura travada, iniciar varredura dá erro claro (não 500)
+    e um connect() feito nesse intervalo não tem seus dados apagados quando o disconnect termina."""
+    hub = Hub()
+    stuck = Stubborn()
+    sources = iter([stuck, Simulator(seed=0)])
+    s = Session(hub, source_for_port=lambda p: next(sources), join_timeout=0.2)
+    s.connect("SIMULADOR")
+    s.start_scan()
+    assert wait_until(lambda: hub.seq == 1)
+    s.stop_scan()                                         # a thread não obedece
+    closing = threading.Thread(target=s.disconnect)       # fica até 1 s no join da thread travada
+    closing.start()
+    assert wait_until(lambda: s._source is None)         # fonte já fechada; join ainda em curso
+    assert closing.is_alive()
+    with pytest.raises(SessionError) as e:
+        s.start_scan()
+    assert e.value.code == "not_connected"
+    s.connect("SIMULADOR")                                # nova conexão no meio do disconnect
+    closing.join()
+    st = s.status()
+    assert st.state == "connected" and st.port == "SIMULADOR" and st.info is not None
+    stuck.release.set()
+    s.shutdown()
+
+
 def test_unexpected_exception_clears_source_scanning_flag_and_allows_restart():
     class Buggy(Simulator):
         calls = 0

@@ -14,13 +14,38 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from . import config
-from .api import router, session_error_handler, source_error_handler
+from .api import error_response, router, session_error_handler, source_error_handler
 from .hub import Hub
 from .session import Session, SessionError
 from .sources.base import LidarSource, SourceError
 from .sources.factory import create_source_for_port
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+
+class SameOriginOnly:
+    """Recusa pedidos HTTP e WebSockets cujo Origin não é este próprio servidor.
+
+    Sem isso, qualquer página aberta no navegador poderia iniciar/parar a varredura (POST sem
+    corpo não exige preflight) e ler as varreduras por /ws. Sem Origin (curl, scripts) passa.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = dict(scope["headers"])
+            origin, host = headers.get(b"origin"), headers.get(b"host")
+            if origin is not None and origin.split(b"://", 1)[-1] != host:
+                if scope["type"] == "http":
+                    await error_response(403, "forbidden_origin",
+                                         "pedido de outro site recusado")(scope, receive, send)
+                else:
+                    await receive()                                  # websocket.connect
+                    await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
 
 
 def create_app(source_for_port: Callable[[str], LidarSource] = create_source_for_port) -> FastAPI:
@@ -42,6 +67,7 @@ def create_app(source_for_port: Callable[[str], LidarSource] = create_source_for
     app.add_exception_handler(SourceError, source_error_handler)
     app.include_router(router)
     app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")   # por último
+    app.add_middleware(SameOriginOnly)
     return app
 
 

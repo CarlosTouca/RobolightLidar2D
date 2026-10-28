@@ -126,8 +126,11 @@ class RplidarC1(LidarSource):
     def get_health(self) -> Health:
         self._require_open()
         if not self._scanning.is_set():     # com a varredura ativa o fluxo ocupa a linha
-            self._health = parse_health(
-                self._request(CMD_GET_HEALTH, HEALTH_SIZE, TYPE_HEALTH, "GET_HEALTH"))
+            data = self._request(CMD_GET_HEALTH, HEALTH_SIZE, TYPE_HEALTH, "GET_HEALTH")
+            try:
+                self._health = parse_health(data)
+            except ProtocolError as e:
+                raise SourceError(str(e)) from e
         return self._health
 
     # --- varredura ---------------------------------------------------------------------------------
@@ -175,7 +178,7 @@ class RplidarC1(LidarSource):
         got_any = False
         try:
             if pending:
-                yield from self._decode(pending)
+                yield from self._decoder.feed(pending)
             while self._scanning.is_set():
                 try:
                     data = ser.read(ser.in_waiting or 1)
@@ -191,7 +194,7 @@ class RplidarC1(LidarSource):
                     continue
                 got_any = True
                 last_data = now
-                yield from self._decode(data)
+                yield from self._decoder.feed(data)
         except SourceError:
             self._scanning.clear()
             try:
@@ -199,9 +202,6 @@ class RplidarC1(LidarSource):
             except Exception:
                 pass
             raise
-
-    def _decode(self, data: bytes) -> Iterator[Scan]:
-        yield from self._decoder.feed(data)
 
     # --- baixo nível ------------------------------------------------------------------------------------
     def _require_open(self):

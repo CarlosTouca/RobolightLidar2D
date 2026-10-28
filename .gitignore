@@ -5,3 +5,4 @@ __pycache__/
 *.egg-info/
 new_html_pages.h
 .claude/settings.local.json
+captures/
