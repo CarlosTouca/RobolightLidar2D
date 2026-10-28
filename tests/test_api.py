@@ -163,3 +163,34 @@ def test_sources_that_cannot_change_rotation_say_so():
     assert LidarSource.rotation(object()) is None                 # padrão do contrato: sem controle (p.ex. o C1 real, ainda não validado)
     with pytest.raises(SourceError):
         LidarSource.set_rotation(object(), 9.0)
+
+
+def test_requests_from_other_sites_are_refused():
+    """Uma página de outro site aberta no navegador não comanda o sensor nem lê as varreduras."""
+    from starlette.websockets import WebSocketDisconnect
+    with TestClient(create_app(source_for_port=lambda port: Simulator(seed=0))) as c:
+        c.post("/api/connect", json={"port": "SIMULADOR"})
+        evil = {"Origin": "https://site-qualquer.example", "Content-Type": "text/plain"}
+        err(c.post("/api/scan/start", headers=evil), 403, "forbidden_origin")
+        assert c.get("/api/status").json()["state"] == "connected"             # nada mudou
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/ws", headers={"Origin": "https://site-qualquer.example"}) as ws:
+                ws.receive_text()
+        # a própria página (mesmo host) continua funcionando
+        own = {"Origin": "http://testserver"}
+        assert c.post("/api/scan/start", headers=own).json()["state"] == "scanning"
+        with c.websocket_connect("/ws", headers=own) as ws:
+            assert "scan" in [ws.receive_json()["type"] for _ in range(20)]   # entre elas há mensagens "pose"
+        c.post("/api/disconnect")
+
+
+def test_invalid_health_byte_at_scan_start_is_a_clear_502():
+    """Status de saúde desconhecido (byte corrompido) ao iniciar: 502 com mensagem, não 500."""
+    from backend.sources.rplidar_c1 import RplidarC1
+    from tests.fake_serial import FakeSerial, make_device
+    fake = FakeSerial(make_device(health_sequence=[(0, 0), (0, 0), (3, 0)]))   # conecta ok; no start vem 3
+    with TestClient(create_app(lambda port: RplidarC1(serial_factory=lambda p, **kw: fake))) as c:
+        assert c.post("/api/connect", json={"port": "COM99"}).status_code == 200
+        msg = err(c.post("/api/scan/start"), 502, "source_error")
+        assert "status desconhecido" in msg
+        assert c.get("/api/status").json()["state"] == "connected"

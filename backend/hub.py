@@ -142,7 +142,6 @@ class Hub:
         self._pose_seq = 0
         self._clients: set[ClientChannel] = set()
         self._task: asyncio.Task | None = None
-        self.broadcasts = 0       # ticks em que algo foi difundido
 
     # --- lado produtor (qualquer thread) -------------------------------------
     def publish(self, frame: Frame) -> int:
@@ -241,4 +240,3 @@ class Hub:
             msg = encode_scan(*latest)                  # codifica uma vez para todos
             for ch in self._clients:
                 ch.offer(latest[0], msg)
-            self.broadcasts += 1
