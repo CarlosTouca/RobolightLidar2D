@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .base import LidarSource, SourceError
+from .base import LidarSource
+from .rplidar_c1 import RplidarC1
 from .simulator import Simulator
 
 SIM_PORT = Simulator.PORT   # "SIMULADOR"
@@ -56,9 +57,4 @@ def list_ports() -> list[PortInfo]:
 def create_source_for_port(port: str) -> LidarSource:
     if port == SIM_PORT:
         return Simulator()
-    try:
-        from .rplidar_c1 import RplidarC1   # etapa 6
-    except ImportError as e:
-        raise SourceError(
-            f"driver do RPLIDAR C1 ainda não implementado; não é possível abrir {port}") from e
     return RplidarC1()

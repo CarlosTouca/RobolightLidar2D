@@ -54,7 +54,6 @@ class Session:
         self._info: DeviceInfo | None = None
         self._health: Health | None = None
         self._error = ""
-        self.scan_count = 0
         self.last_points = 0
         self._estimator: PoseEstimator | None = None   # posição só pelo LiDAR, para fontes que não a informam (C1 real)
         self._pose_mode = ""
@@ -105,7 +104,7 @@ class Session:
             self.recorder.clear()
             self._pose_mode = "estimada" if self._estimator else "fonte"
             self.pose_ok = True
-            self.scan_count = self.last_points = 0
+            self.last_points = 0
             self._state = "connected"
 
     def start_scan(self) -> None:
@@ -171,6 +170,13 @@ class Session:
         with self._lock:
             source, thread = self._source, self._thread
             self._source = self._thread = None      # a thread antiga deixa de publicar (ver _read_loop)
+            # tudo zerado no mesmo bloco: start_scan nunca vê "connected" com fonte None, e um
+            # connect() feito durante o join abaixo não tem seus dados apagados depois
+            self._state = "disconnected"
+            self._info = self._health = None
+            self._port = ""
+            self._estimator, self._pose_mode = None, ""
+            self.last_points = 0
             if source is not None:
                 try:
                     source.close()                  # fechar a porta também destrava leituras presas
@@ -180,12 +186,6 @@ class Session:
             thread.join(timeout=1.0)
             if thread.is_alive():
                 log.warning("thread de leitura não terminou após fechar a fonte (abandonada; é daemon)")
-        with self._lock:
-            self._info = self._health = None
-            self._port = ""
-            self._estimator, self._pose_mode = None, ""
-            self._state = "disconnected"
-            self.last_points = 0
         self._hub.clear()
 
     # --- interno ---------------------------------------------------------------------
@@ -231,7 +231,6 @@ class Session:
                     self.recorder.add(time.time(), frame, frame.pose, self.pose_ok)
                 self._hub.publish(frame)
                 self.last_points = len(frame.x)
-                self.scan_count += 1
         except (SourceError, OSError) as e:
             error = str(e) or type(e).__name__
         except Exception as e:                        # bug inesperado: não deixar a thread morrer calada
